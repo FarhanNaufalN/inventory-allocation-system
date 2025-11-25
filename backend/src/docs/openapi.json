@@ -1,0 +1,665 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Foom Inventory API",
+    "version": "1.0.0",
+    "description": "API untuk sistem inventory allocation (warehouses, products, stocks, purchase request, webhook)."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:4000/api"
+    }
+  ],
+  "paths": {
+    "/products": {
+      "get": {
+        "summary": "Daftar produk",
+        "description": "List semua produk yang dapat dipilih pada saat membuat Purchase Request.",
+        "tags": ["Products"],
+        "responses": {
+          "200": {
+            "description": "List produk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseProducts"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/stocks": {
+      "get": {
+        "summary": "Daftar stok per gudang",
+        "description": "Join antara stock, product, dan warehouse. Default urutan: warehouse name ASC lalu product name ASC.",
+        "tags": ["Stocks"],
+        "responses": {
+          "200": {
+            "description": "List stok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseStocks"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/purchase/request": {
+      "get": {
+        "summary": "List Purchase Request",
+        "description": "Mengembalikan daftar Purchase Request lengkap dengan warehouse dan detail item.",
+        "tags": ["Purchase Requests"],
+        "responses": {
+          "200": {
+            "description": "List PR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePurchaseRequests"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Buat Purchase Request",
+        "description": "Membuat Purchase Request berstatus DRAFT serta menyimpan seluruh item sesuai payload.",
+        "tags": ["Purchase Requests"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseRequestPayload"
+              },
+              "examples": {
+                "default": {
+                  "$ref": "#/components/examples/PurchaseRequestCreateExample"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "PR berhasil dibuat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePurchaseRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "description": "Reference sudah digunakan atau warehouse tidak valid"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/purchase/request/{id}": {
+      "get": {
+        "summary": "Detail Purchase Request",
+        "tags": ["Purchase Requests"],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PurchaseRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail PR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePurchaseRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update Purchase Request",
+        "description": "Hanya PR berstatus DRAFT yang dapat diubah. Perubahan status ke pending akan memicu request ke hub.foomid.id.",
+        "tags": ["Purchase Requests"],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PurchaseRequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseRequestPayload"
+              },
+              "examples": {
+                "updatePending": {
+                  "$ref": "#/components/examples/PurchaseRequestUpdatePendingExample"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PR updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePurchaseRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Status tidak boleh diubah (misal bukan DRAFT)"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Hapus Purchase Request",
+        "description": "Hanya PR DRAFT yang dapat dihapus.",
+        "tags": ["Purchase Requests"],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PurchaseRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PR deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/webhook/receive-stock": {
+      "post": {
+        "summary": "Webhook receive stock dari vendor",
+        "description": "Dipanggil hub.foomid.id untuk menandai stok masuk, melakukan lookup reference, pengecekan idempotency, dan update stok gudang.",
+        "tags": ["Webhook"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookReceiveStockPayload"
+              },
+              "examples": {
+                "success": {
+                  "$ref": "#/components/examples/WebhookReceiveStockExample"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stok berhasil diproses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePurchaseRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "PR sudah completed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "PurchaseRequestId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer"
+        }
+      }
+    },
+    "responses": {
+      "NotFound": {
+        "description": "Data tidak ditemukan",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Payload/logic invalid",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Terjadi kesalahan tak terduga",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": false
+          },
+          "message": {
+            "type": "string",
+            "example": "Purchase request not found"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ApiResponseSuccess": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "nullable": true
+          }
+        }
+      },
+      "ApiResponseProducts": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiResponseSuccess"
+          },
+          {
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ApiResponseStocks": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiResponseSuccess"
+          },
+          {
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Stock"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ApiResponsePurchaseRequests": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiResponseSuccess"
+          },
+          {
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PurchaseRequest"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ApiResponsePurchaseRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiResponseSuccess"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PurchaseRequest"
+              }
+            }
+          }
+        ]
+      },
+      "Product": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Stock": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "product_id": {
+            "type": "integer"
+          },
+          "warehouse_id": {
+            "type": "integer"
+          },
+          "Product": {
+            "$ref": "#/components/schemas/Product"
+          },
+          "Warehouse": {
+            "$ref": "#/components/schemas/Warehouse"
+          }
+        }
+      },
+      "Warehouse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PurchaseRequestItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "purchase_request_id": {
+            "type": "integer"
+          },
+          "product_id": {
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "Product": {
+            "$ref": "#/components/schemas/Product"
+          }
+        }
+      },
+      "PurchaseRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "pending",
+              "completed"
+            ]
+          },
+          "warehouse_id": {
+            "type": "integer"
+          },
+          "Warehouse": {
+            "$ref": "#/components/schemas/Warehouse"
+          },
+          "PurchaseRequestItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurchaseRequestItem"
+            }
+          }
+        }
+      },
+      "PurchaseRequestPayload": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "example": "PR00010"
+          },
+          "vendor": {
+            "type": "string",
+            "example": "PT FOOM LAB GLOBAL"
+          },
+          "warehouse_id": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "pending",
+              "completed"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurchaseRequestItemPayload"
+            }
+          }
+        },
+        "required": [
+          "reference",
+          "warehouse_id",
+          "items"
+        ]
+      },
+      "PurchaseRequestItemPayload": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity"
+        ]
+      },
+      "WebhookReceiveStockPayload": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string",
+                "example": "PR00001"
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sku_barcode": {
+                      "type": "string",
+                      "example": "ICYMINT"
+                    },
+                    "qty": {
+                      "type": "integer",
+                      "example": 150
+                    }
+                  },
+                  "required": [
+                    "sku_barcode",
+                    "qty"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "reference",
+              "details"
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ]
+      }
+    },
+    "examples": {
+      "PurchaseRequestCreateExample": {
+        "summary": "Create DRAFT PR",
+        "value": {
+          "reference": "PR00005",
+          "vendor": "PT FOOM LAB GLOBAL",
+          "warehouse_id": 1,
+          "items": [
+            {
+              "product_id": 1,
+              "quantity": 100
+            },
+            {
+              "product_id": 2,
+              "quantity": 50
+            }
+          ]
+        }
+      },
+      "PurchaseRequestUpdatePendingExample": {
+        "summary": "Upgrade PR ke pending (akan memicu hub.foomid)",
+        "value": {
+          "status": "pending"
+        }
+      },
+      "WebhookReceiveStockExample": {
+        "summary": "Payload dari hub.foomid",
+        "value": {
+          "request_id": "REQ_20251124132527609",
+          "send_date": "2025-11-24T13:25:27.609Z",
+          "data": {
+            "vendor": "PT FOOM LAB GLOBAL",
+            "reference": "PR00001",
+            "qty_total": 20,
+            "details": [
+              {
+                "product_name": "ICY MINT",
+                "sku_barcode": "ICYMINT",
+                "qty": 10
+              },
+              {
+                "product_name": "ICY WATERMELON",
+                "sku_barcode": "ICYWATERMELON",
+                "qty": 10
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+
